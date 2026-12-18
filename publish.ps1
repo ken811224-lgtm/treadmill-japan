@@ -7,6 +7,7 @@ Set-Location $PSScriptRoot
 $v = (Select-String -Path app.js -Pattern "APP_VERSION = '([^']+)'").Matches[0].Groups[1].Value
 $c = (Select-String -Path sw.js -Pattern "PREFIX \+ 'v([^']+)'").Matches[0].Groups[1].Value
 if ($v -ne $c) { throw "app.js の版 $v と sw.js の CACHE $c がちがいます" }
+$ErrorActionPreference = "Continue"   # git は進み具合を stderr に出すので、止めずに終了コードで見る
 git add -A
 git commit -m "v$v $desc" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 git push
