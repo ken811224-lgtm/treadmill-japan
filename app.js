@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 document.getElementById('ver').textContent = 'v' + APP_VERSION;
 const KEY = 'treadmillJapan_v1';
 
@@ -494,7 +494,7 @@ function renderSummary() {
 }
 
 // ===== スプレッドシートへのバックアップ（GAS） =====
-// URL と合言葉は記録とは別にしまう（書き出しのファイルやシートに入れない）
+// 保存先の URL は記録とは別にしまう（書き出しのファイルやシート・GitHub に入れない）
 var SKEY = 'treadmillJapan_sync';
 var SY = (() => { try { return JSON.parse(localStorage.getItem(SKEY)) || {}; } catch (e) { return {}; } })();
 const saveSync = () => localStorage.setItem(SKEY, JSON.stringify(SY));
@@ -508,7 +508,6 @@ function showCloud() {
     (SY.lastAt ? `　最後に送った時刻：${new Date(SY.lastAt).toLocaleString('ja-JP')}` : '') + (SY.lastMsg ? `　${SY.lastMsg}` : '');
 }
 async function gasCall(body) {
-  body.secret = SY.secret;
   const res = await fetch(SY.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow' });
   const t = await res.text();
   let j; try { j = JSON.parse(t); } catch (e) { throw new Error('保存先から答えが読めません（許可がまだ・URL ちがい？）'); }
@@ -531,7 +530,7 @@ function sheetTables() {
 let syncing = false, syncTimer = null;
 function syncSoon(ms) { if (!SY) return; if (!SY.url) { showCloud(); return; } clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(false), ms || 1000); showCloud(); }
 async function syncNow(manual) {
-  if (!SY.url || !SY.secret) { if (manual) alert('先に URL と合言葉を入れてください'); return; }
+  if (!SY.url) { if (manual) alert('先に保存先の URL を入れてください（開いてつなぐ QR を読む）'); return; }
   if (syncing) return;
   if (navigator.onLine === false) { if (manual) alert('電波がありません。あとで自動で送ります'); return; }
   syncing = true;
@@ -549,7 +548,7 @@ async function syncNow(manual) {
   } finally { syncing = false; btn.textContent = '☁ 今すぐ送る'; showCloud(); }
 }
 async function pullNow() {
-  if (!SY.url || !SY.secret) { alert('先に URL と合言葉を入れてください'); return; }
+  if (!SY.url) { alert('先に保存先の URL を入れてください（開いてつなぐ QR を読む）'); return; }
   try {
     const j = await gasCall({ action: 'pull' });
     if (!j.state) { alert('スプレッドシートにまだ記録がありません'); return; }
@@ -560,21 +559,19 @@ async function pullNow() {
     location.reload();
   } catch (err) { alert('戻せませんでした：' + err.message); }
 }
-// 「つなぐ QR」：…/treadmill-japan/#setup=<URL と合言葉> で開くと設定に入る（# より後ろはサーバーへ送られない）
+// 「開いてつなぐ QR」：…/treadmill-japan/#setup=<保存先の URL> で開くと設定に入る（# より後ろはサーバーへ送られない）
 (function readSetupHash() {
   const m = location.hash.match(/setup=([^&]+)/);
   if (!m) return;
   try {
     const b = m[1].replace(/-/g, '+').replace(/_/g, '/');
     const d = JSON.parse(decodeURIComponent(escape(atob(b))));
-    if (d.u && d.s) { SY.url = d.u; SY.secret = d.s; SY.sentRev = -1; saveSync(); setTimeout(() => { alert('スプレッドシートにつなぎました'); syncNow(false); }, 500); }
-  } catch (e) { alert('つなぐ QR が読めませんでした'); }
+    if (d.u) { SY.url = d.u; SY.sentRev = -1; saveSync(); setTimeout(() => { alert('スプレッドシートにつなぎました'); syncNow(false); }, 500); }
+  } catch (e) { alert('開いてつなぐ QR が読めませんでした'); }
   history.replaceState(null, '', location.pathname + location.search);
 })();
 document.getElementById('syncUrl').value = SY.url || '';
-document.getElementById('syncSecret').value = SY.secret || '';
 document.getElementById('syncUrl').onchange = e => { SY.url = e.target.value.trim(); SY.sentRev = -1; saveSync(); syncSoon(500); };
-document.getElementById('syncSecret').onchange = e => { SY.secret = e.target.value.trim(); SY.sentRev = -1; saveSync(); syncSoon(500); };
 document.getElementById('bSync').onclick = () => syncNow(true);
 document.getElementById('bPull').onclick = pullNow;
 window.addEventListener('online', () => syncSoon(2000));
