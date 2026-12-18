@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2b2b2b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="日本一周">
+<title>歩いて日本一周</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="ttl"><h1>🚶 歩いて日本一周</h1><span class="ver" id="ver"></span></div>
+  <div class="stats">
+    <span>合計<b id="sKm">0</b>km</span>
+    <span>時間<b id="sTime">0:00</b></span>
+    <span>今日<b id="sToday">0</b></span>
+    <span>連続<b id="sStreak">0</b>日</span>
+  </div>
+</header>
+
+<main>
+  <div class="card timer">
+    <button class="big go hour" id="bHour">＋ 1 時間 歩いた</button>
+    <div class="live" id="hourNote"></div>
+    <div class="btns"><button id="bUndo">↶ いま足した記録を取り消す</button></div>
+  </div>
+
+  <div class="card">
+    <div class="next" id="next"></div>
+    <div class="bar"><div id="barNext"></div></div>
+    <div class="mute" id="courseInfo"></div>
+    <div class="bar"><div id="barAll"></div></div>
+  </div>
+
+  <div class="card mapcard">
+    <div class="maptools">
+      <button id="bFollow">🚶 今いる所</button>
+      <button id="bWhole">🗾 全体</button>
+      <button id="bGmap">Google マップ</button>
+      <button id="bSv">📷 ストリートビュー</button>
+    </div>
+    <div id="map"></div>
+    <div class="mute" id="posText"></div>
+  </div>
+
+  <div class="card">
+    <h2>手で記録する（1 時間でないとき・前の日のぶん）</h2>
+    <div class="row">
+      <input type="date" id="mDate">
+      <input type="number" id="mMin" min="1" placeholder="分" inputmode="numeric"> 分
+      <input type="number" id="mKm" step="0.01" min="0" placeholder="km" inputmode="decimal"> km
+      <button id="bManual">記録</button>
+    </div>
+    <div class="mute">km を空けると、分と時速から計算します。</div>
+  </div>
+
+  <div class="card">
+    <div class="tabs">
+      <button class="on" data-tab="tCal">歩いた日</button>
+      <button data-tab="tLog">記録</button>
+      <button data-tab="tCp">通った場所</button>
+      <button data-tab="tSet">設定</button>
+    </div>
+    <div id="tCal">
+      <div class="grass" id="grass"></div>
+      <div class="mute" id="grassNote"></div>
+    </div>
+    <div id="tLog" hidden><div class="scroll"><table id="logTable"></table></div></div>
+    <div id="tCp" hidden><div class="scroll"><table id="cpTable"></table></div></div>
+    <div id="tSet" hidden>
+      <div class="row">コース <select id="course"></select></div>
+      <div class="row"><button id="bCourse">このコースで出発しなおす</button></div>
+      <div class="mute">コースを変えても、合計の km・時間・記録は消えません。新しいコースのスタートから歩きます。</div>
+      <div class="row">時速 <input type="number" id="speed" step="0.1" min="0.5" max="15" value="4.5" inputmode="decimal"> km/h</div>
+      <div class="row">1 日の目標 <input type="number" id="goal" min="5" step="5" value="60" inputmode="numeric"> 分</div>
+      <div class="row">
+        <button id="bExport">💾 記録を書き出す</button>
+        <button id="bImportBtn" type="button">📂 記録を読み込む</button><input type="file" id="fImport" accept=".json,application/json" hidden>
+      </div>
+      <div class="mute">記録はこのスマホのブラウザの中にしまっています。機種変更のときや、ときどき書き出しておくと安心です（書き出すと共有の画面が出るので、ドライブやファイルに保存）。</div>
+    </div>
+  </div>
+</main>
+
+<div id="arrive"><div class="box">
+  <h3 id="aTitle">到着！</h3>
+  <div class="place" id="aPlace"></div>
+  <div class="pref" id="aPref"></div>
+  <div class="meibutsu" id="aMei"></div>
+  <div class="btns"><button id="aSv">📷 ストリートビュー</button><button class="go" id="aClose">つぎへ進む</button></div>
+</div></div>
+
+<script src="leaflet.js"></script>
+<script src="auto-update.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
