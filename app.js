@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.4.0';
 document.getElementById('ver').textContent = 'v' + APP_VERSION;
 const KEY = 'treadmillJapan_v1';
 
@@ -112,7 +112,26 @@ function buildCourse(c) {
   c.cum = cum; c.total = cum[cum.length - 1];
   return c;
 }
-Object.values(COURSES).forEach(buildCourse);
+// 決まった地点には id（b0, b1 …）。自分で足した経由地は c＋時刻
+Object.values(COURSES).forEach(c => { c.base = c.points.map((p, i) => [p[0], p[1], p[2], p[3], p[4], 'b' + i]); });
+
+// 経由地を、いちばん遠回りにならない区間に入れていく
+function rebuildCourse(k) {
+  const c = COURSES[k];
+  const pts = c.base.slice();
+  ((S && S.wp && S.wp[k]) || []).forEach(w => {
+    const q = [w.name, w.pref || '経由地', w.lat, w.lng, w.note || '', w.id];
+    let best = 1, bestAdd = Infinity;
+    for (let j = 0; j < pts.length - 1; j++) {
+      const add = hav(pts[j], q) + hav(q, pts[j+1]) - hav(pts[j], pts[j+1]);
+      if (add < bestAdd) { bestAdd = add; best = j + 1; }
+    }
+    pts.splice(best, 0, q);
+  });
+  c.points = pts;
+  buildCourse(c);
+}
+const isCustom = p => String(p[5]).charAt(0) === 'c';
 
 // ===== データ =====
 let S = load();
@@ -121,13 +140,19 @@ function load() {
     const d = JSON.parse(localStorage.getItem(KEY));
     if (d && d.logs) {
       if (!d.v11) { d.v11 = 1; if (d.speed === 4) d.speed = 4.5; if (d.goal === 30) d.goal = 60; }   // v1.0 からの引き継ぎ
+      if (!d.v13) {   // v1.3.0：着いた所を番号ではなく id で覚える
+        d.v13 = 1;
+        Object.values(d.reached || {}).forEach(R => Object.keys(R).forEach(n => { if (/^\d+$/.test(n)) { R['b' + n] = R[n]; delete R[n]; } }));
+      }
+      d.wp = d.wp || {};
       d.run = null;
       return d;
     }
   } catch (e) {}
-  return { logs: [], speed: 4.5, goal: 60, course: 'japan', courseStartKm: 0, reached: {}, run: null };
+  return { logs: [], speed: 4.5, goal: 60, course: 'japan', courseStartKm: 0, reached: {}, run: null, wp: {}, v11: 1, v13: 1 };
 }
-function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
+Object.keys(COURSES).forEach(rebuildCourse);
+function save() { S.rev = (S.rev || 0) + 1; localStorage.setItem(KEY, JSON.stringify(S)); if (typeof syncSoon === 'function') syncSoon(3000); }
 
 const pad = n => String(n).padStart(2, '0');
 const todayStr = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
@@ -171,11 +196,14 @@ function drawCourse() {
   L.polyline(ll, { color: '#888', weight: 3, dashArray: '6 6', opacity: .8 }).addTo(layerCourse);
   lineDone = L.polyline([], { color: '#e85d2a', weight: 6, opacity: .9 }).addTo(layerCourse);
   cpMarkers = c.points.map((p, i) => {
-    const m = L.circleMarker([p[2], p[3]], { radius: 6, color: '#fff', weight: 2, fillColor: '#bbb', fillOpacity: 1 }).addTo(layerCourse);
-    m.bindTooltip(p[0], { permanent: true, direction: 'right', className: 'cp-label', offset: [6, 0] });
-    m.bindPopup(`<b>${p[0]}</b>（${p[1]}）<br>${p[4]}<br><span style="color:#888">スタートから ${c.cum[i].toFixed(0)} km</span>`);
+    const cu = isCustom(p);
+    const m = L.circleMarker([p[2], p[3]], { radius: cu ? 4 : 6, color: '#fff', weight: 2, fillColor: '#bbb', fillOpacity: 1 }).addTo(layerCourse);
+    m.bindTooltip(p[0], { permanent: true, direction: 'right', className: 'cp-label' + (cu ? ' cp-small' : ''), offset: [6, 0] });
+    m.bindPopup(`<b>${esc(p[0])}</b>（${esc(p[1])}）<br>${esc(p[4])}<br><span style="color:#888">スタートから ${c.cum[i].toFixed(1)} km</span>`);
+    m.isCustom = cu;
     return m;
   });
+  zoomLabels();
   walker = L.marker([c.points[0][2], c.points[0][3]], {
     icon: L.divIcon({ className: 'walker', html: '🚶', iconSize: [30, 30], iconAnchor: [15, 28] }), zIndexOffset: 1000
   }).addTo(layerCourse);
@@ -188,7 +216,7 @@ function updateMap() {
   pts.push([p.lat, p.lng]);
   lineDone.setLatLngs(pts);
   walker.setLatLng([p.lat, p.lng]);
-  cpMarkers.forEach((m, i) => m.setStyle({ fillColor: (i <= p.i || p.lap > 0) ? '#e85d2a' : '#bbb' }));
+  cpMarkers.forEach((m, i) => m.setStyle({ fillColor: (i <= p.i || p.lap > 0) ? '#e85d2a' : (m.isCustom ? '#5b8fd9' : '#bbb') }));
   document.getElementById('posText').textContent = `今いる所：${c.points[p.i][0]} と ${c.points[p.i+1][0]} のあいだ`;
   return p;
 }
@@ -223,7 +251,8 @@ function render() {
     `　通った場所 ${p.i + 1} / ${c.points.length}`;
   document.getElementById('barAll').style.width = pct + '%';
 
-  document.getElementById('hourNote').textContent = `1 時間 × 時速 ${S.speed} km ＝ ${S.speed} km 進みます`;
+  const qs = parseFloat(document.getElementById('qSpeed').value) || S.speed;
+  document.getElementById('hourNote').textContent = `1 時間 × 時速 ${qs} km ＝ ${qs} km 進みます`;
   document.getElementById('bUndo').disabled = !lastAdded;
 
   checkArrive(p);
@@ -254,10 +283,10 @@ function checkArrive(p) {
   const lastIdx = p.lap > 0 ? c.points.length - 1 : p.i;
   let changed = false;
   for (let i = 1; i <= lastIdx; i++) {
-    const id = (p.lap > 0 && i === c.points.length - 1) ? i : i;
-    if (!R[id]) { R[id] = todayStr(); changed = true; arriveQueue.push(i); }
+    const id = c.points[i][5];
+    if (!R[id]) { R[id] = todayStr(); changed = true; arriveQueue.push(c.points[i]); }
   }
-  if (!R[0]) { R[0] = todayStr(); changed = true; }
+  if (!R.b0) { R.b0 = todayStr(); changed = true; }
   if (changed) { save(); renderCp(); }
   showNextArrive();
 }
@@ -265,14 +294,13 @@ function showNextArrive() {
   if (arriveShowing || !arriveQueue.length) return;
   // まとめて通り過ぎたら最後の 3 か所だけ演出
   if (arriveQueue.length > 3) arriveQueue = arriveQueue.slice(-3);
-  const i = arriveQueue.shift();
-  const pt = COURSES[S.course].points[i];
+  const pt = arriveQueue.shift();
   arriveShowing = true;
-  const goal = i === COURSES[S.course].points.length - 1;
+  const goal = pt === COURSES[S.course].points[COURSES[S.course].points.length - 1];
   document.getElementById('aTitle').textContent = goal ? '🏆 ゴール！' : '到着！';
   document.getElementById('aPlace').textContent = pt[0];
   document.getElementById('aPref').textContent = pt[1];
-  document.getElementById('aMei').textContent = '🍴 ' + pt[4];
+  document.getElementById('aMei').textContent = pt[4] ? (isCustom(pt) ? '📝 ' : '🍴 ') + pt[4] : '📍 経由地';
   document.getElementById('aSv').onclick = () => openSv(pt[2], pt[3]);
   document.getElementById('arrive').style.display = 'flex';
   confetti(goal ? 160 : 70);
@@ -298,64 +326,360 @@ function confetti(n) {
 
 // ===== ＋1 時間 =====
 let lastAdded = null;   // 取り消せるのは、この画面で今足した記録だけ
-function addLog(date, min, km, how) {
-  const l = { id: Date.now(), date, min, km: Math.round(km * 1000) / 1000, how };
+const num = id => { const v = parseFloat(document.getElementById(id).value); return isFinite(v) ? v : null; };
+function changed() { save(); renderLogs(); renderGrass(); render(); }
+function addLog(date, min, km, how, x) {
+  const l = { id: Date.now(), date, min, km: Math.round(km * 1000) / 1000, how,
+    speed: x && x.speed != null ? x.speed : null, incline: x && x.incline != null ? x.incline : null, hr: x && x.hr != null ? x.hr : null, at: new Date().toISOString() };
   S.logs.push(l); lastAdded = l.id;
-  save(); renderLogs(); renderGrass(); render();
+  changed();
 }
-document.getElementById('bHour').onclick = () => addLog(todayStr(), 60, S.speed, '1 時間');
+const qSpeed = document.getElementById('qSpeed'), qIncline = document.getElementById('qIncline'), qHr = document.getElementById('qHr');
+qSpeed.value = S.speed;
+if (S.lastIncline != null) qIncline.value = S.lastIncline;
+qSpeed.oninput = () => render();
+document.getElementById('bHour').onclick = () => {
+  const speed = num('qSpeed') || S.speed, incline = num('qIncline'), hr = num('qHr');
+  S.speed = speed; S.lastIncline = incline;
+  document.getElementById('speed').value = speed;
+  addLog(todayStr(), 60, speed, '1 時間', { speed, incline, hr });
+  qHr.value = '';
+};
 document.getElementById('bUndo').onclick = () => {
   const l = S.logs.find(x => x.id === lastAdded);
   if (!l) return;
   if (!confirm(`${l.date} ${fmtHM(l.min)}（${fmtKm(l.km)} km）を取り消しますか？`)) return;
   S.logs = S.logs.filter(x => x.id !== lastAdded); lastAdded = null;
-  save(); renderLogs(); renderGrass(); render();
+  changed();
 };
 document.getElementById('speed').onchange = e => {
   const v = parseFloat(e.target.value);
   if (!(v > 0)) { e.target.value = S.speed; return; }
-  S.speed = v; save(); render();
+  S.speed = v; qSpeed.value = v; save(); render();
 };
 
-// ===== 手で記録 =====
+// ===== 手で記録・直す =====
+let editId = null;
+function resetManual() {
+  editId = null;
+  ['mMin', 'mKm', 'mHr'].forEach(id => document.getElementById(id).value = '');
+  document.getElementById('mDate').value = todayStr();
+  document.getElementById('mSpeed').value = S.speed;
+  document.getElementById('mIncline').value = S.lastIncline != null ? S.lastIncline : '';
+  document.getElementById('mTitle').textContent = '手で記録する（1 時間でないとき・前の日のぶん）';
+  document.getElementById('bManual').textContent = '記録';
+  document.getElementById('bEditCancel').hidden = true;
+  document.getElementById('manualCard').classList.remove('editing');
+}
+function startEdit(l) {
+  editId = l.id;
+  document.getElementById('mDate').value = l.date;
+  document.getElementById('mMin').value = l.min;
+  document.getElementById('mKm').value = l.km;
+  document.getElementById('mSpeed').value = l.speed != null ? l.speed : '';
+  document.getElementById('mIncline').value = l.incline != null ? l.incline : '';
+  document.getElementById('mHr').value = l.hr != null ? l.hr : '';
+  document.getElementById('mTitle').textContent = `${l.date} の記録を直す`;
+  document.getElementById('bManual').textContent = '直す';
+  document.getElementById('bEditCancel').hidden = false;
+  document.getElementById('manualCard').classList.add('editing');
+  document.getElementById('manualCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+document.getElementById('bEditCancel').onclick = resetManual;
 document.getElementById('bManual').onclick = () => {
   const date = document.getElementById('mDate').value || todayStr();
-  const min = parseFloat(document.getElementById('mMin').value);
-  let km = parseFloat(document.getElementById('mKm').value);
+  const min = num('mMin');
+  let km = num('mKm'), speed = num('mSpeed');
+  const incline = num('mIncline'), hr = num('mHr');
   if (!(min > 0)) { alert('分を入れてください'); return; }
-  if (!(km >= 0)) km = S.speed * min / 60;
-  document.getElementById('mMin').value = ''; document.getElementById('mKm').value = '';
-  addLog(date, min, km, '手入力');
+  if (km == null) km = (speed || S.speed) * min / 60;
+  if (speed == null && km > 0) speed = Math.round(km / (min / 60) * 10) / 10;
+  if (editId) {
+    const l = S.logs.find(x => x.id === editId);
+    Object.assign(l, { date, min, km: Math.round(km * 1000) / 1000, speed, incline, hr, at: new Date().toISOString() });
+    resetManual(); changed(); return;
+  }
+  resetManual();
+  addLog(date, min, km, '手入力', { speed, incline, hr });
 };
 
 // ===== 一覧 =====
 function renderLogs() {
   const rows = [...S.logs].sort((a, b) => (b.date + b.id) > (a.date + a.id) ? 1 : -1);
-  document.getElementById('logTable').innerHTML = '<tr><th></th><th>日付</th><th>時間</th><th>km</th><th></th></tr>' +
-    rows.map(l => `<tr><td><button data-del="${l.id}" title="この記録を消す">×</button></td><td>${l.date}</td>` +
-      `<td class="num">${fmtHM(l.min)}</td><td class="num">${fmtKm(l.km)}</td><td class="mute">${l.how || ''}</td></tr>`).join('') +
-    (rows.length ? '' : '<tr><td colspan="5" class="mute">まだ記録がありません</td></tr>');
+  const t = document.getElementById('logTable'); t.className = 'logs';
+  const v = (x, d) => x == null || x === '' ? '<span class="mute">－</span>' : (d != null ? (+x).toFixed(d) : x);
+  t.innerHTML = '<tr><th></th><th>日付</th><th>時間</th><th>km</th><th>時速</th><th>角度</th><th>心拍</th></tr>' +
+    rows.map(l => `<tr><td><button data-edit="${l.id}" title="直す">✏</button><button data-del="${l.id}" title="消す">×</button></td><td>${l.date.slice(2).replace(/-/g, '/')}</td>` +
+      `<td class="num">${fmtHM(l.min)}</td><td class="num">${fmtKm(l.km)}</td><td class="num">${v(l.speed, 1)}</td><td class="num">${v(l.incline)}</td><td class="num">${v(l.hr)}</td></tr>`).join('') +
+    (rows.length ? '' : '<tr><td colspan="7" class="mute">まだ記録がありません</td></tr>');
 }
 document.getElementById('logTable').onclick = e => {
+  const ed = e.target.dataset.edit;
+  if (ed) { startEdit(S.logs.find(x => String(x.id) === ed)); return; }
   const id = e.target.dataset.del;
   if (!id) return;
   const l = S.logs.find(x => String(x.id) === id);
   if (!confirm(`${l.date} ${fmtHM(l.min)}（${fmtKm(l.km)} km）を消しますか？`)) return;
   S.logs = S.logs.filter(x => String(x.id) !== id);
-  save(); renderLogs(); renderGrass(); render();
+  changed();
 };
+
+// ===== 振り返り（日・週・月・3か月・半年・年） =====
+const UNITS = { day: '日', week: '週', month: '月', q: '3か月', half: '半年', year: '年' };
+const pd = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+function periodOf(ds, u) {   // その日が入る期間の [始まり, 次の始まり, 見出し]。週は月曜から
+  const d = pd(ds), y = d.getFullYear(), m = d.getMonth();
+  if (u === 'day') { const e = new Date(y, m, d.getDate() + 1); return [d, e, `${m + 1}/${d.getDate()}（${'日月火水木金土'[d.getDay()]}）`]; }
+  if (u === 'week') {
+    const s = new Date(y, m, d.getDate() - (d.getDay() + 6) % 7), e = new Date(s); e.setDate(s.getDate() + 7);
+    const l = new Date(e); l.setDate(e.getDate() - 1);
+    return [s, e, `${s.getMonth() + 1}/${s.getDate()}〜${l.getMonth() + 1}/${l.getDate()}`];
+  }
+  if (u === 'month') return [new Date(y, m, 1), new Date(y, m + 1, 1), `${y}年${m + 1}月`];
+  if (u === 'q') { const s = m - m % 3; return [new Date(y, s, 1), new Date(y, s + 3, 1), `${y}年${s + 1}〜${s + 3}月`]; }
+  if (u === 'half') { const s = m < 6 ? 0 : 6; return [new Date(y, s, 1), new Date(y, s + 6, 1), `${y}年${s ? '後半（7〜12月）' : '前半（1〜6月）'}`]; }
+  return [new Date(y, 0, 1), new Date(y + 1, 0, 1), `${y}年`];
+}
+// 期間ごとにまとめる（新しい順）。記録のない期間も、いちばん古い記録から今日まで並べる
+function summarize(u, logs, limit) {
+  logs = logs || S.logs;
+  const out = [];
+  if (!logs.length) return out;
+  const first = logs.reduce((a, l) => l.date < a ? l.date : a, todayStr());
+  let [s, e, label] = periodOf(todayStr(), u);
+  const firstStart = periodOf(first, u)[0];
+  limit = limit || (u === 'day' ? 62 : 400);
+  while (s >= firstStart && out.length < limit) {
+    const ss = todayStr(s), es = todayStr(e);
+    const ls = logs.filter(l => l.date >= ss && l.date < es);
+    const r = { label, start: ss, min: 0, km: 0, days: new Set(), n: ls.length, hrSum: 0, hrMin: 0, incSum: 0, incMin: 0 };
+    ls.forEach(l => {
+      r.min += l.min; r.km += l.km; r.days.add(l.date);
+      if (l.hr != null) { r.hrSum += l.hr * l.min; r.hrMin += l.min; }
+      if (l.incline != null) { r.incSum += l.incline * l.min; r.incMin += l.min; }
+    });
+    r.days = r.days.size;
+    r.hr = r.hrMin ? r.hrSum / r.hrMin : null;
+    r.incline = r.incMin ? r.incSum / r.incMin : null;
+    r.speed = r.min ? r.km / (r.min / 60) : null;
+    out.push(r);
+    const prev = new Date(s); prev.setDate(prev.getDate() - 1);
+    [s, e, label] = periodOf(todayStr(prev), u);
+  }
+  return out;
+}
+let curUnit = 'day';
+document.getElementById('units').onclick = e => {
+  const u = e.target.dataset.u; if (!u) return;
+  curUnit = u;
+  document.querySelectorAll('#units button').forEach(b => b.classList.toggle('on', b === e.target));
+  renderSummary();
+};
+function renderSummary() {
+  const rows = summarize(curUnit), u = UNITS[curUnit];
+  const now = document.getElementById('sumNow'), tb = document.getElementById('sumTable');
+  if (!rows.length) { now.innerHTML = 'まだ記録がありません'; tb.innerHTML = ''; return; }
+  const a = rows[0], b = rows[1];
+  const diff = b ? a.min - b.min : null;
+  const word = { day: '今日', week: '今週', month: '今月', q: 'この 3 か月', half: 'この半年', year: '今年' }[curUnit];
+  now.innerHTML = `${word}（${a.label}）<br><b>${fmtHM(a.min)}</b>　<b>${fmtKm(a.km)}</b> km　${curUnit === 'day' ? '' : a.days + ' 日 歩いた'}<br>` +
+    `<span class="mute">平均 時速 ${a.speed ? a.speed.toFixed(1) : '－'}・角度 ${a.incline != null ? a.incline.toFixed(1) : '－'}・心拍 ${a.hr ? Math.round(a.hr) : '－'}</span>` +
+    (b ? `<br>前の${u}より <span class="${diff >= 0 ? 'up' : 'down'}">${diff >= 0 ? '＋' : '－'}${fmtHM(Math.abs(diff))}</span>` : '');
+  const max = Math.max(...rows.map(r => r.min), 1);
+  tb.innerHTML = `<tr><th>${u}</th><th></th><th>時間</th><th>km</th>${curUnit === 'day' ? '' : '<th>日</th>'}<th>角度</th><th>心拍</th></tr>` +
+    rows.map(r => `<tr><td class="lbl">${r.label}</td><td class="barc"><div class="sbar" style="width:${100 * r.min / max}%"></div></td>` +
+      `<td class="num">${r.min ? fmtHM(r.min) : '<span class="mute">－</span>'}</td><td class="num">${r.min ? fmtKm(r.km) : ''}</td>` +
+      (curUnit === 'day' ? '' : `<td class="num">${r.days || ''}</td>`) +
+      `<td class="num">${r.incline != null ? r.incline.toFixed(1) : ''}</td><td class="num">${r.hr ? Math.round(r.hr) : ''}</td></tr>`).join('');
+}
+
+// ===== スプレッドシートへのバックアップ（GAS） =====
+// URL と合言葉は記録とは別にしまう（書き出しのファイルやシートに入れない）
+var SKEY = 'treadmillJapan_sync';
+var SY = (() => { try { return JSON.parse(localStorage.getItem(SKEY)) || {}; } catch (e) { return {}; } })();
+const saveSync = () => localStorage.setItem(SKEY, JSON.stringify(SY));
+function showCloud() {
+  const el = document.getElementById('cloud');
+  if (!el) return;
+  if (!SY.url) { el.textContent = ''; } else el.textContent = SY.sentRev === S.rev ? '☁✓' : '☁…';
+  const st = document.getElementById('syncStatus');
+  if (st) st.textContent = !SY.url ? 'まだつないでいません。' :
+    (SY.sentRev === S.rev ? 'ぜんぶ送ってあります。' : 'まだ送っていない変更があります。') +
+    (SY.lastAt ? `　最後に送った時刻：${new Date(SY.lastAt).toLocaleString('ja-JP')}` : '') + (SY.lastMsg ? `　${SY.lastMsg}` : '');
+}
+async function gasCall(body) {
+  body.secret = SY.secret;
+  const res = await fetch(SY.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow' });
+  const t = await res.text();
+  let j; try { j = JSON.parse(t); } catch (e) { throw new Error('保存先から答えが読めません（許可がまだ・URL ちがい？）'); }
+  if (!j.ok) throw new Error(j.error || 'うまくいきませんでした');
+  return j;
+}
+// シートに書く表（アプリで計算して送る）
+function sheetTables() {
+  const DOW = '日月火水木金土';
+  const logs = [...S.logs].sort((a, b) => (a.date + a.id) > (b.date + b.id) ? 1 : -1).map(l =>
+    [l.date, DOW[pd(l.date).getDay()], l.min, l.km, l.speed, l.incline, l.hr, l.how || '', String(l.id), l.at || '']);
+  const sums = {};
+  [['day', '日ごと'], ['week', '週ごと'], ['month', '月ごと'], ['q', '3か月ごと'], ['half', '半年ごと'], ['year', '年ごと']].forEach(([u, name]) => {
+    sums[name] = summarize(u, null, 5000).reverse().filter(r => u !== 'day' || r.min > 0).map(r =>
+      [r.start, r.label, Math.round(r.min * 10) / 10, Math.round(r.km * 100) / 100, r.days, r.n,
+        r.speed ? Math.round(r.speed * 10) / 10 : '', r.incline != null ? Math.round(r.incline * 10) / 10 : '', r.hr ? Math.round(r.hr) : '']);
+  });
+  return { logs, sums };
+}
+let syncing = false, syncTimer = null;
+function syncSoon(ms) { if (!SY) return; if (!SY.url) { showCloud(); return; } clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(false), ms || 1000); showCloud(); }
+async function syncNow(manual) {
+  if (!SY.url || !SY.secret) { if (manual) alert('先に URL と合言葉を入れてください'); return; }
+  if (syncing) return;
+  if (navigator.onLine === false) { if (manual) alert('電波がありません。あとで自動で送ります'); return; }
+  syncing = true;
+  const rev = S.rev;
+  const btn = document.getElementById('bSync'); if (manual) btn.textContent = '送っています…';
+  try {
+    const t = sheetTables();
+    const j = await gasCall({ action: 'save', app: APP_VERSION, logs: t.logs, sums: t.sums, state: JSON.stringify(S) });
+    SY.sentRev = rev; SY.lastAt = Date.now(); SY.lastMsg = `シートの記録 ${j.total} 件`;
+    saveSync();
+    if (manual) alert(`送りました（シートの記録 ${j.total} 件）`);
+  } catch (err) {
+    SY.lastMsg = '送れませんでした：' + err.message; saveSync();
+    if (manual) alert(SY.lastMsg);
+  } finally { syncing = false; btn.textContent = '☁ 今すぐ送る'; showCloud(); }
+}
+async function pullNow() {
+  if (!SY.url || !SY.secret) { alert('先に URL と合言葉を入れてください'); return; }
+  try {
+    const j = await gasCall({ action: 'pull' });
+    if (!j.state) { alert('スプレッドシートにまだ記録がありません'); return; }
+    const d = JSON.parse(j.state);
+    if (!confirm(`スプレッドシートの記録（${d.logs.length} 件・${j.savedAt || ''}）をこのスマホに戻します。今のスマホの記録（${S.logs.length} 件）は入れかわります。よいですか？`)) return;
+    localStorage.setItem(KEY, JSON.stringify(d));
+    SY.sentRev = d.rev; saveSync();
+    location.reload();
+  } catch (err) { alert('戻せませんでした：' + err.message); }
+}
+// 「つなぐ QR」：…/treadmill-japan/#setup=<URL と合言葉> で開くと設定に入る（# より後ろはサーバーへ送られない）
+(function readSetupHash() {
+  const m = location.hash.match(/setup=([^&]+)/);
+  if (!m) return;
+  try {
+    const b = m[1].replace(/-/g, '+').replace(/_/g, '/');
+    const d = JSON.parse(decodeURIComponent(escape(atob(b))));
+    if (d.u && d.s) { SY.url = d.u; SY.secret = d.s; SY.sentRev = -1; saveSync(); setTimeout(() => { alert('スプレッドシートにつなぎました'); syncNow(false); }, 500); }
+  } catch (e) { alert('つなぐ QR が読めませんでした'); }
+  history.replaceState(null, '', location.pathname + location.search);
+})();
+document.getElementById('syncUrl').value = SY.url || '';
+document.getElementById('syncSecret').value = SY.secret || '';
+document.getElementById('syncUrl').onchange = e => { SY.url = e.target.value.trim(); SY.sentRev = -1; saveSync(); syncSoon(500); };
+document.getElementById('syncSecret').onchange = e => { SY.secret = e.target.value.trim(); SY.sentRev = -1; saveSync(); syncSoon(500); };
+document.getElementById('bSync').onclick = () => syncNow(true);
+document.getElementById('bPull').onclick = pullNow;
+window.addEventListener('online', () => syncSoon(2000));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && SY.url && SY.sentRev !== S.rev) syncSoon(1500); });
+
 function renderCp() {
   const c = COURSES[S.course];
   const R = S.reached[S.course + '@' + S.courseStartKm] || {};
-  document.getElementById('cpTable').innerHTML = '<tr><th>場所</th><th>県</th><th>km</th><th>着いた日</th></tr>' +
-    c.points.map((p, i) => `<tr class="${R[i] ? 'cp-done' : 'cp-yet'}" data-cp="${i}" style="cursor:pointer"><td>${R[i] ? '✅' : '⬜'} ${p[0]}</td><td>${p[1]}</td>` +
-      `<td class="num">${c.cum[i].toFixed(0)}</td><td>${R[i] || ''}</td></tr>`).join('');
+  document.getElementById('cpTable').innerHTML = '<tr><th>場所</th><th>km</th><th>着いた日</th><th></th></tr>' +
+    c.points.map((p, i) => `<tr class="${R[p[5]] ? 'cp-done' : 'cp-yet'}" data-cp="${i}"><td>${R[p[5]] ? '✅' : (isCustom(p) ? '📍' : '⬜')} ${esc(p[0])}<br><span class="mute">${esc(p[1])}</span></td>` +
+      `<td class="num">${c.cum[i].toFixed(1)}</td><td>${R[p[5]] ? R[p[5]].slice(5).replace('-', '/') : ''}</td>` +
+      `<td>${isCustom(p) ? `<button data-ren="${p[5]}" title="名前・メモを直す">✏</button><button data-delwp="${p[5]}" title="この経由地を消す">×</button>` : ''}</td></tr>`).join('');
 }
 document.getElementById('cpTable').onclick = e => {
+  const ren = e.target.dataset.ren, del = e.target.dataset.delwp;
+  if (ren || del) {
+    const list = S.wp[S.course], w = list.find(x => x.id === (ren || del));
+    if (del) {
+      if (!confirm(`経由地「${w.name}」を消しますか？`)) return;
+      S.wp[S.course] = list.filter(x => x.id !== del);
+    } else {
+      const n = prompt('経由地の名前', w.name); if (n === null) return;
+      const m = prompt('メモ（着いたときに出ます。空でもよい）', w.note || ''); if (m === null) return;
+      w.name = n.trim() || w.name; w.note = m.trim();
+    }
+    afterWpChange(); return;
+  }
   const tr = e.target.closest('tr[data-cp]');
   if (!tr) return;
   const p = COURSES[S.course].points[+tr.dataset.cp];
-  map.setView([p[2], p[3]], 10); cpMarkers[+tr.dataset.cp].openPopup();
+  map.setView([p[2], p[3]], 12); cpMarkers[+tr.dataset.cp].openPopup();
+  document.getElementById('map').scrollIntoView({ behavior: 'smooth', block: 'center' });
+};
+
+// ===== 経由地 =====
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]); }
+// 足したり消したりしたあと：作り直して、今より後ろに入った経由地は「通った」にしておく（演出は出さない）
+function afterWpChange() {
+  rebuildCourse(S.course);
+  const c = COURSES[S.course], key = S.course + '@' + S.courseStartKm;
+  const R = S.reached[key] = S.reached[key] || {};
+  const p = coursePos(courseKmNow());
+  for (let i = 0; i <= p.i; i++) if (!R[c.points[i][5]]) R[c.points[i][5]] = todayStr();
+  save(); drawCourse(); renderCp(); render();
+}
+function addWp(name, pref, lat, lng, note) {
+  S.wp[S.course] = S.wp[S.course] || [];
+  S.wp[S.course].push({ id: 'c' + Date.now() + Math.floor(Math.random() * 1000), name, pref, lat, lng, note: note || '' });
+}
+// 地図の場所から町の名前を調べる（OpenStreetMap の Nominatim。だめなら空）
+async function placeName(lat, lng) {
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat.toFixed(5)}&lon=${lng.toFixed(5)}&zoom=14&accept-language=ja`);
+    if (!r.ok) return null;
+    const j = await r.json(), a = j.address || {};
+    if (!j.address || a.country_code !== 'jp') return null;
+    const muni = a.city || a.town || a.village || a.county || '';
+    const sub = a.suburb || a.quarter || a.neighbourhood || a.hamlet || '';
+    const name = (sub && muni) ? muni + ' ' + sub : (muni || sub);
+    return name ? { name, pref: a.province || a.state || '' } : null;
+  } catch (e) { return null; }
+}
+let addMode = false;
+const wpHint = document.getElementById('wpHint');
+document.getElementById('bAddWp').onclick = () => {
+  addMode = !addMode;
+  wpHint.hidden = !addMode;
+  document.getElementById('bAddWp').classList.toggle('on', addMode);
+};
+map.on('click', async ev => {
+  if (!addMode) return;
+  addMode = false; wpHint.hidden = true; document.getElementById('bAddWp').classList.remove('on');
+  const { lat, lng } = ev.latlng;
+  const tmp = L.circleMarker([lat, lng], { radius: 7, color: '#5b8fd9' }).addTo(map);
+  const f = await placeName(lat, lng);
+  const n = prompt('経由地の名前', f ? f.name : '');
+  tmp.remove();
+  if (n === null || !n.trim()) return;
+  addWp(n.trim(), f ? f.pref : '', lat, lng, '');
+  afterWpChange();
+});
+// おまかせ：今いる所から次の目的地まで ○km ごとに町を足す
+document.getElementById('bAutoWp').onclick = async () => {
+  const step = parseFloat(document.getElementById('autoStep').value);
+  if (!(step >= 1)) { alert('1 km 以上にしてください'); return; }
+  const c = COURSES[S.course], p = coursePos(courseKmNow());
+  const a = c.points[p.i], b = c.points[p.i + 1];
+  const segLen = c.cum[p.i + 1] - c.cum[p.i];
+  const spots = [];
+  for (let d = p.d + step; d < c.cum[p.i + 1] - step / 2; d += step) spots.push((d - c.cum[p.i]) / segLen);
+  if (!spots.length) { alert(`${b[0]} まで ${step} km もないので、足す所がありません`); return; }
+  if (spots.length > 40) { alert(`${b[0]} まで遠いので、${step} km ごとだと ${spots.length} か所になります。km を大きくしてください（40 か所まで）`); return; }
+  if (!confirm(`${b[0]} までのあいだに、${step} km ごとに 最大 ${spots.length} か所 足します。\n（町の名前を調べるので、少し時間がかかります）`)) return;
+  const btn = document.getElementById('bAutoWp'); btn.disabled = true;
+  let added = 0, last = a[0];
+  for (let k = 0; k < spots.length; k++) {
+    btn.textContent = `調べています ${k + 1}/${spots.length}`;
+    const t = spots[k], lat = a[2] + (b[2] - a[2]) * t, lng = a[3] + (b[3] - a[3]) * t;
+    const f = await placeName(lat, lng);
+    if (f && f.name !== last && f.name !== b[0]) { addWp(f.name, f.pref, lat, lng, ''); added++; last = f.name; }
+    await new Promise(r => setTimeout(r, 1100));   // Nominatim は 1 秒に 1 回まで
+  }
+  btn.disabled = false; btn.textContent = 'おまかせで足す';
+  afterWpChange();
+  alert(added ? `${added} か所 足しました（海の上などは名前がないので飛ばしました）` : '足せる町が見つかりませんでした（海の上・ネットにつながっていない など）');
 };
 function renderGrass() {
   const byDay = {};
@@ -375,6 +699,7 @@ function renderGrass() {
   g.innerHTML = html;
   g.scrollLeft = g.scrollWidth;
   document.getElementById('grassNote').textContent = `この ${Math.round(days / 7)} 週で ${walked} 日 歩きました（色が濃いほど長く。目標 ${fmtHM(S.goal)} で 3 段目）`;
+  renderSummary();
 }
 
 // ===== タブ・設定 =====
@@ -394,7 +719,7 @@ document.getElementById('bCourse').onclick = () => {
 document.getElementById('goal').value = S.goal;
 document.getElementById('goal').onchange = e => { S.goal = Math.max(1, +e.target.value || 60); save(); renderGrass(); render(); };
 document.getElementById('speed').value = S.speed.toFixed(1);
-document.getElementById('mDate').value = todayStr();
+resetManual();
 
 // 書き出し・読み込み
 document.getElementById('bExport').onclick = async () => {
@@ -424,6 +749,8 @@ document.getElementById('fImport').onchange = e => {
 };
 
 // 地図のボタン
+function zoomLabels() { document.getElementById('map').classList.toggle('far', map.getZoom() < 10); }
+map.on('zoomend', zoomLabels);
 function fitWhole() { const c = COURSES[S.course]; map.fitBounds(c.points.map(p => [p[2], p[3]]), { padding: [20, 20] }); }
 function here() { const p = coursePos(courseKmNow()); return [p.lat, p.lng]; }
 function openSv(lat, lng) { window.open(`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${lat},${lng}`, '_blank'); }
@@ -437,7 +764,7 @@ drawCourse();
 // 前に着いた所は演出しないで記録だけ（初回）
 (function () {
   const key = S.course + '@' + S.courseStartKm;
-  if (!S.reached[key]) { S.reached[key] = {}; const p = coursePos(courseKmNow()); for (let i = 0; i <= p.i; i++) S.reached[key][i] = todayStr(); save(); }
+  if (!S.reached[key]) { S.reached[key] = {}; const p = coursePos(courseKmNow()); for (let i = 0; i <= p.i; i++) S.reached[key][COURSES[S.course].points[i][5]] = todayStr(); save(); }
 })();
 renderLogs(); renderCp(); renderGrass(); render();
 if (S.logs.length || S.run) map.setView(here(), 7); else fitWhole();
