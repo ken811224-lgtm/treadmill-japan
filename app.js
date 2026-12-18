@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.5.0';
 document.getElementById('ver').textContent = 'v' + APP_VERSION;
 const KEY = 'treadmillJapan_v1';
 
@@ -113,7 +113,15 @@ function buildCourse(c) {
   return c;
 }
 // 決まった地点には id（b0, b1 …）。自分で足した経由地は c＋時刻
-Object.values(COURSES).forEach(c => { c.base = c.points.map((p, i) => [p[0], p[1], p[2], p[3], p[4], 'b' + i]); });
+// v1.5.0：30〜50km ごとの経由地（route-extra.js）を、決まった地点のあいだに入れる（id は j1・t1 …）
+Object.entries(COURSES).forEach(([k, c]) => {
+  const extra = (typeof ROUTE_EXTRA !== 'undefined' && ROUTE_EXTRA[k]) || [];
+  c.base = [];
+  c.points.forEach((p, i) => {
+    c.base.push([p[0], p[1], p[2], p[3], p[4], 'b' + i]);
+    extra.filter(e => e[6] === i).forEach(e => c.base.push([e[0], e[1], e[2], e[3], e[4] || '', e[5]]));
+  });
+});
 
 // 経由地を、いちばん遠回りにならない区間に入れていく
 function rebuildCourse(k) {
@@ -132,6 +140,7 @@ function rebuildCourse(k) {
   buildCourse(c);
 }
 const isCustom = p => String(p[5]).charAt(0) === 'c';
+const isMinor = p => /^[jt]/.test(String(p[5]));   // 30〜50km ごとの経由地
 
 // ===== データ =====
 let S = load();
@@ -196,11 +205,11 @@ function drawCourse() {
   L.polyline(ll, { color: '#888', weight: 3, dashArray: '6 6', opacity: .8 }).addTo(layerCourse);
   lineDone = L.polyline([], { color: '#e85d2a', weight: 6, opacity: .9 }).addTo(layerCourse);
   cpMarkers = c.points.map((p, i) => {
-    const cu = isCustom(p);
+    const cu = isCustom(p) || isMinor(p);
     const m = L.circleMarker([p[2], p[3]], { radius: cu ? 4 : 6, color: '#fff', weight: 2, fillColor: '#bbb', fillOpacity: 1 }).addTo(layerCourse);
     m.bindTooltip(p[0], { permanent: true, direction: 'right', className: 'cp-label' + (cu ? ' cp-small' : ''), offset: [6, 0] });
     m.bindPopup(`<b>${esc(p[0])}</b>（${esc(p[1])}）<br>${esc(p[4])}<br><span style="color:#888">スタートから ${c.cum[i].toFixed(1)} km</span>`);
-    m.isCustom = cu;
+    m.isCustom = isCustom(p);
     return m;
   });
   zoomLabels();
@@ -761,7 +770,12 @@ drawCourse();
 // 前に着いた所は演出しないで記録だけ（初回）
 (function () {
   const key = S.course + '@' + S.courseStartKm;
-  if (!S.reached[key]) { S.reached[key] = {}; const p = coursePos(courseKmNow()); for (let i = 0; i <= p.i; i++) S.reached[key][COURSES[S.course].points[i][5]] = todayStr(); save(); }
+  // 前の版から：今より後ろに新しく入った経由地も、演出なしで「通った」にする
+  const R = S.reached[key] = S.reached[key] || {};
+  const p = coursePos(courseKmNow());
+  let n = 0;
+  for (let i = 0; i <= p.i; i++) { const id = COURSES[S.course].points[i][5]; if (!R[id]) { R[id] = todayStr(); n++; } }
+  if (n) save();
 })();
 renderLogs(); renderCp(); renderGrass(); render();
 if (S.logs.length || S.run) map.setView(here(), 7); else fitWhole();

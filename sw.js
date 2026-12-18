@@ -6,13 +6,14 @@
  * 使い方：アプリのフォルダ（index.html と同じ所）にコピーして、PREFIX・CACHE・FILES を直す
  */
 var PREFIX = 'treadmill-japan-';                // ★ アプリごとに違う名前（同じアドレスのほかのアプリと重ねない・あとで変えない）
-var CACHE = PREFIX + 'v1.4.1';        // ★ 版を上げるたびに変える（app.js の APP_VERSION とそろえる）
+var CACHE = PREFIX + 'v1.5.0';        // ★ 版を上げるたびに変える（app.js の APP_VERSION とそろえる）
 var FILES = [
   './',
   'index.html',
   'style.css',
   'leaflet.css',
   'leaflet.js',
+  'route-extra.js',
   'app.js',
   'manifest.json',
   'icon.svg',
