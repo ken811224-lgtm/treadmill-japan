@@ -86,3 +86,20 @@ table.sum th, table.logs th { white-space:nowrap; font-size:11px; padding:4px 3p
 table.sum .sbar { height:10px; background:linear-gradient(90deg,#ffb347,var(--main)); border-radius:5px; min-width:1px; }
 table.logs td { font-size:12px; padding:5px 3px; white-space:nowrap; }
 table.logs td button { padding:2px 7px; font-size:13px; }
+/* v1.6.0 数字のキーボード */
+#pad { position:fixed; inset:0; z-index:1900; display:flex; align-items:flex-end; justify-content:center; background:rgba(0,0,0,.12); }
+#pad[hidden] { display:none; }
+#pad .sheet { width:100%; max-width:640px; background:#ece8df; border-radius:16px 16px 0 0; padding:10px 10px calc(12px + env(safe-area-inset-bottom)); box-shadow:0 -4px 16px rgba(0,0,0,.25); }
+#pad button { touch-action:manipulation; user-select:none; -webkit-user-select:none; }
+.padtop { display:flex; align-items:center; gap:8px; }
+.padtop span { flex:1; font-size:15px; color:#555; }
+.padtop b { width:100px; text-align:center; font-size:32px; border-radius:8px; background:#fff; }
+.padtop b.fresh { background:#ffe3c2; }
+.padtop button { width:52px; font-size:22px; }
+.paderr { min-height:18px; font-size:13px; color:#c4261d; text-align:right; }
+.keys { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; }
+.keys button { height:54px; font-size:24px; padding:0; }
+.keys button.sub { font-size:17px; background:#d9d4c8; }
+.keys button.go { font-size:19px; font-weight:bold; }
+.keys .zero { grid-column:span 2; }
+input.padon { border-color:var(--main) !important; box-shadow:0 0 0 2px #ffd0b8; }

@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 document.getElementById('ver').textContent = 'v' + APP_VERSION;
 const KEY = 'treadmillJapan_v1';
 
@@ -143,6 +143,7 @@ const isCustom = p => String(p[5]).charAt(0) === 'c';
 const isMinor = p => /^[jt]/.test(String(p[5]));   // 30〜50km ごとの経由地
 
 // ===== データ =====
+const FIRST = { speed: 4.5, incline: 9, hr: 120 };   // いちばん最初の値（あとは前に入れた値が残る）
 let S = load();
 function load() {
   try {
@@ -155,10 +156,16 @@ function load() {
       }
       d.wp = d.wp || {};
       d.run = null;
+      if (!(d.speed > 0)) d.speed = FIRST.speed;
+      if (d.lastIncline == null) d.lastIncline = FIRST.incline;
+      if (d.lastHr == null) {   // v1.6.0：心拍も前の値を残す（前の版からは、いちばん新しい記録の心拍）
+        const l = d.logs.filter(x => x.hr != null).sort((a, b) => (a.date + a.id) < (b.date + b.id) ? 1 : -1)[0];
+        d.lastHr = l ? l.hr : FIRST.hr;
+      }
       return d;
     }
   } catch (e) {}
-  return { logs: [], speed: 4.5, goal: 60, course: 'japan', courseStartKm: 0, reached: {}, run: null, wp: {}, v11: 1, v13: 1 };
+  return { logs: [], speed: FIRST.speed, lastIncline: FIRST.incline, lastHr: FIRST.hr, goal: 60, course: 'japan', courseStartKm: 0, reached: {}, run: null, wp: {}, v11: 1, v13: 1 };
 }
 Object.keys(COURSES).forEach(rebuildCourse);
 function save() { S.rev = (S.rev || 0) + 1; localStorage.setItem(KEY, JSON.stringify(S)); if (typeof syncSoon === 'function') syncSoon(3000); }
@@ -334,6 +341,7 @@ function confetti(n) {
 }
 
 // ===== ＋1 時間 =====
+let editId = null;      // 直している記録
 let lastAdded = null;   // 取り消せるのは、この画面で今足した記録だけ
 const num = id => { const v = parseFloat(document.getElementById(id).value); return isFinite(v) ? v : null; };
 function changed() { save(); renderLogs(); renderGrass(); render(); }
@@ -344,15 +352,23 @@ function addLog(date, min, km, how, x) {
   changed();
 }
 const qSpeed = document.getElementById('qSpeed'), qIncline = document.getElementById('qIncline'), qHr = document.getElementById('qHr');
-qSpeed.value = S.speed;
-if (S.lastIncline != null) qIncline.value = S.lastIncline;
-qSpeed.oninput = () => render();
+// 前に入れた 時速・角度・心拍 を覚える（空の欄は前の値のまま）
+function remember(speed, incline, hr) {
+  if (speed > 0) S.speed = speed;
+  if (incline != null) S.lastIncline = incline;
+  if (hr != null) S.lastHr = hr;
+}
+const dec1 = v => Number.isInteger(+v) ? (+v).toFixed(1) : String(v);   // 9 → 9.0
+function fillCond() {
+  qSpeed.value = dec1(S.speed); qIncline.value = dec1(S.lastIncline); qHr.value = S.lastHr;
+  document.getElementById('speed').value = S.speed;
+  if (!editId) { document.getElementById('mSpeed').value = dec1(S.speed); document.getElementById('mIncline').value = dec1(S.lastIncline); document.getElementById('mHr').value = S.lastHr; }
+}
 document.getElementById('bHour').onclick = () => {
   const speed = num('qSpeed') || S.speed, incline = num('qIncline'), hr = num('qHr');
-  S.speed = speed; S.lastIncline = incline;
-  document.getElementById('speed').value = speed;
+  remember(speed, incline, hr);
   addLog(todayStr(), 60, speed, '1 時間', { speed, incline, hr });
-  qHr.value = '';
+  fillCond();
 };
 document.getElementById('bUndo').onclick = () => {
   const l = S.logs.find(x => x.id === lastAdded);
@@ -364,17 +380,15 @@ document.getElementById('bUndo').onclick = () => {
 document.getElementById('speed').onchange = e => {
   const v = parseFloat(e.target.value);
   if (!(v > 0)) { e.target.value = S.speed; return; }
-  S.speed = v; qSpeed.value = v; save(); render();
+  S.speed = v; fillCond(); save(); render();
 };
 
 // ===== 手で記録・直す =====
-let editId = null;
 function resetManual() {
   editId = null;
-  ['mMin', 'mKm', 'mHr'].forEach(id => document.getElementById(id).value = '');
+  ['mMin', 'mKm'].forEach(id => document.getElementById(id).value = '');
   document.getElementById('mDate').value = todayStr();
-  document.getElementById('mSpeed').value = S.speed;
-  document.getElementById('mIncline').value = S.lastIncline != null ? S.lastIncline : '';
+  fillCond();
   document.getElementById('mTitle').textContent = '手で記録する（1 時間でないとき・前の日のぶん）';
   document.getElementById('bManual').textContent = '記録';
   document.getElementById('bEditCancel').hidden = true;
@@ -399,7 +413,7 @@ document.getElementById('bManual').onclick = () => {
   const date = document.getElementById('mDate').value || todayStr();
   const min = num('mMin');
   let km = num('mKm'), speed = num('mSpeed');
-  const incline = num('mIncline'), hr = num('mHr');
+  const incline = num('mIncline'), hr = num('mHr'), typedSpeed = speed;
   if (!(min > 0)) { alert('分を入れてください'); return; }
   if (km == null) km = (speed || S.speed) * min / 60;
   if (speed == null && km > 0) speed = Math.round(km / (min / 60) * 10) / 10;
@@ -408,9 +422,71 @@ document.getElementById('bManual').onclick = () => {
     Object.assign(l, { date, min, km: Math.round(km * 1000) / 1000, speed, incline, hr, at: new Date().toISOString() });
     resetManual(); changed(); return;
   }
+  remember(typedSpeed, incline, hr);
   resetManual();
   addLog(date, min, km, '手入力', { speed, incline, hr });
 };
+
+// ===== 数字のキーボード（スマホのキーボードは出さず、画面の下に大きなキーを出す） =====
+const PAD_GROUPS = [['qSpeed', 'qIncline', 'qHr'], ['mMin', 'mKm', 'mSpeed', 'mIncline', 'mHr']];
+const PAD_NAMES = { Speed: '時速（km）', Incline: '角度（度）', Hr: '心拍（bpm）', Min: '時間（分）', Km: '距離（km）' };
+const KP = { el: document.getElementById('pad'), id: null, buf: '', fresh: true };
+const padInput = () => document.getElementById(KP.id);
+function padShow() {
+  document.getElementById('padVal').textContent = KP.buf === '' ? '－' : KP.buf;
+  document.getElementById('padVal').classList.toggle('fresh', KP.fresh);
+}
+function padOpen(id) {
+  if (KP.id) padInput().classList.remove('padon');
+  KP.id = id; KP.buf = padInput().value; KP.fresh = true;   // 最初の 1 つ目の数字で前の値と入れかわる
+  document.getElementById('padName').textContent = PAD_NAMES[id.slice(1)];
+  document.getElementById('padErr').textContent = '';
+  const g = PAD_GROUPS.find(x => x.includes(id));
+  document.getElementById('padNext').disabled = g.indexOf(id) === g.length - 1;
+  padInput().classList.add('padon');
+  KP.el.hidden = false;
+  padShow();
+}
+function padCommit() {   // 欄に入れる。範囲の外なら知らせて false
+  const el = padInput(), v = parseFloat(KP.buf);
+  if (KP.buf !== '' && (!isFinite(v) || (el.min !== '' && v < +el.min) || (el.max !== '' && v > +el.max))) {
+    document.getElementById('padErr').textContent = el.max !== '' ? `${el.min}～${el.max} で入れてください` : `${el.min} 以上で入れてください`;
+    return false;
+  }
+  el.value = KP.buf === '' ? '' : /Speed|Incline/.test(KP.id) ? dec1(v) : v;
+  if (KP.id.charAt(0) === 'q') { remember(num('qSpeed'), num('qIncline'), num('qHr')); document.getElementById('speed').value = S.speed; save(); render(); }
+  return true;
+}
+function padClose() { padInput().classList.remove('padon'); KP.id = null; KP.el.hidden = true; if (window.AutoUpdate) AutoUpdate.idle(); }
+function padKey(k) {
+  document.getElementById('padErr').textContent = '';
+  if (k === 'ok') { if (padCommit()) padClose(); return; }
+  if (k === 'next') { const g = PAD_GROUPS.find(x => x.includes(KP.id)); const n = g[g.indexOf(KP.id) + 1]; if (n && padCommit()) padOpen(n); return; }
+  if (k === 'clear') KP.buf = '';
+  else if (k === 'back') KP.buf = KP.buf.slice(0, -1);
+  else if (k === '+' || k === '-') {
+    const el = padInput(), step = +el.step || 1;
+    let v = Math.round(((parseFloat(KP.buf) || 0) + (k === '+' ? step : -step)) * 100) / 100;
+    if (el.min !== '') v = Math.max(+el.min, v);
+    if (el.max !== '') v = Math.min(+el.max, v);
+    KP.buf = String(v); KP.fresh = true; padShow(); return;
+  } else {
+    if (KP.fresh) KP.buf = '';
+    if (k === '.') { if (KP.buf.includes('.')) return; KP.buf = KP.buf || '0'; }
+    if (KP.buf.length < 6) KP.buf = (KP.buf === '0' && k !== '.' ? '' : KP.buf) + k;
+  }
+  KP.fresh = false; padShow();
+}
+PAD_GROUPS.flat().forEach(id => { const el = document.getElementById(id); el.readOnly = true; el.onclick = () => padOpen(id); });
+KP.el.onclick = e => {
+  if (e.target === KP.el) { padClose(); return; }   // 外側をタップ＝入れずに閉じる
+  const b = e.target.closest('[data-k]'); if (b) padKey(b.dataset.k);
+};
+document.addEventListener('keydown', e => {   // パソコンのキーボードでも打てる
+  if (!KP.id) { if (e.key === 'Enter' && PAD_GROUPS.flat().includes(e.target.id)) { e.preventDefault(); padOpen(e.target.id); } return; }
+  const k = /^[0-9.]$/.test(e.key) ? e.key : { Enter: 'ok', Tab: 'next', Backspace: 'back', Delete: 'clear', ArrowUp: '+', ArrowDown: '-' }[e.key];
+  if (e.key === 'Escape') padClose(); else if (k) { e.preventDefault(); padKey(k); }
+});
 
 // ===== 一覧 =====
 function renderLogs() {
@@ -785,7 +861,7 @@ let lastDay = todayStr();
 // ===== 新しい版への入れかえ（共通部品 ウェブアプリ_自動更新） =====
 if (window.AutoUpdate && location.protocol === 'https:') {
   AutoUpdate.start({
-    isBusy: () => document.getElementById('arrive').style.display === 'flex',
+    isBusy: () => document.getElementById('arrive').style.display === 'flex' || !!KP.id,
     beforeReload: () => save()
   });
   document.getElementById('aClose').addEventListener('click', () => setTimeout(() => AutoUpdate.idle(), 300));
