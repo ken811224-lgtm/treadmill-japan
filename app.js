@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 document.getElementById('ver').textContent = 'v' + APP_VERSION;
 const KEY = 'treadmillJapan_v1';
 
@@ -145,9 +145,9 @@ const isMinor = p => /^[jt]/.test(String(p[5]));   // 30〜50km ごとの経由�
 // ===== データ =====
 const FIRST = { speed: 4.5, incline: 9, hr: 120 };   // いちばん最初の値（あとは前に入れた値が残る）
 let S = load();
-function load() {
+function load(json = localStorage.getItem(KEY)) {
   try {
-    const d = JSON.parse(localStorage.getItem(KEY));
+    const d = JSON.parse(json);
     if (d && d.logs) {
       if (!d.v11) { d.v11 = 1; if (d.speed === 4) d.speed = 4.5; if (d.goal === 30) d.goal = 60; }   // v1.0 からの引き継ぎ
       if (!d.v13) {   // v1.3.0：着いた所を番号ではなく id で覚える
@@ -344,6 +344,7 @@ function confetti(n) {
 let editId = null;      // 直している記録
 let lastAdded = null;   // 取り消せるのは、この画面で今足した記録だけ
 const num = id => { const v = parseFloat(document.getElementById(id).value); return isFinite(v) ? v : null; };
+const markDel = id => { S.del = S.del || {}; S.del[id] = new Date().toISOString(); };   // 消した印（控えと合わせたときに戻ってこないように）
 function changed() { save(); renderLogs(); renderGrass(); render(); }
 function addLog(date, min, km, how, x) {
   const l = { id: Date.now(), date, min, km: Math.round(km * 1000) / 1000, how,
@@ -374,7 +375,7 @@ document.getElementById('bUndo').onclick = () => {
   const l = S.logs.find(x => x.id === lastAdded);
   if (!l) return;
   if (!confirm(`${l.date} ${fmtHM(l.min)}（${fmtKm(l.km)} km）を取り消しますか？`)) return;
-  S.logs = S.logs.filter(x => x.id !== lastAdded); lastAdded = null;
+  markDel(lastAdded); S.logs = S.logs.filter(x => x.id !== lastAdded); lastAdded = null;
   changed();
 };
 document.getElementById('speed').onchange = e => {
@@ -505,7 +506,7 @@ document.getElementById('logTable').onclick = e => {
   if (!id) return;
   const l = S.logs.find(x => String(x.id) === id);
   if (!confirm(`${l.date} ${fmtHM(l.min)}（${fmtKm(l.km)} km）を消しますか？`)) return;
-  S.logs = S.logs.filter(x => String(x.id) !== id);
+  markDel(id); S.logs = S.logs.filter(x => String(x.id) !== id);
   changed();
 };
 
@@ -579,23 +580,23 @@ function renderSummary() {
 }
 
 // ===== スプレッドシートへのバックアップ（GAS） =====
-// 保存先の URL は記録とは別にしまう（書き出しのファイルやシート・GitHub に入れない）
+// 開くだけでつながる：保存先は最初から入れてある（v1.7.0。けんさんの希望で、つなぐ操作・合言葉はなし）
+// 公開先で開いたときだけ本物につながる。パソコンで試すとき（localhost）はつながない
+var SYNC_URL = location.hostname === 'ken811224-lgtm.github.io' ? 'https://script.google.com/macros/s/AKfycbz1akrQjmEQkkU4Nj2bOgr-GJ_14_c0_sWQCUShqMUO30X_4SVW6ucQ5w-RKtNXzLjMFg/exec' : '';
 var SKEY = 'treadmillJapan_sync';
 var SY = (() => { try { return JSON.parse(localStorage.getItem(SKEY)) || {}; } catch (e) { return {}; } })();
 const saveSync = () => localStorage.setItem(SKEY, JSON.stringify(SY));
 function showCloud() {
-  const el = document.getElementById('cloud');
-  if (!el) return;
-  if (!SY.url) { el.textContent = ''; } else el.textContent = SY.sentRev === S.rev ? '☁✓' : '☁…';
-  const st = document.getElementById('syncStatus');
-  if (st) st.textContent = !SY.url ? 'まだつないでいません。' :
-    (SY.sentRev === S.rev ? 'ぜんぶ送ってあります。' : 'まだ送っていない変更があります。') +
-    (SY.lastAt ? `　最後に送った時刻：${new Date(SY.lastAt).toLocaleString('ja-JP')}` : '') + (SY.lastMsg ? `　${SY.lastMsg}` : '');
+  const done = SY.sentRev === S.rev;
+  document.getElementById('cloud').textContent = !SYNC_URL ? '' : done ? '☁✓' : SY.err ? '☁！' : '☁…';
+  document.getElementById('syncStatus').textContent = !SYNC_URL ? '試し用の画面なので、つないでいません。' :
+    (done ? 'ぜんぶ保存してあります。' : SY.err ? `まだ送れていません（自動でやり直します）：${SY.err}` : 'まだ送っていない変更があります（自動で送ります）。') +
+    (SY.lastAt ? `　最後に保存した時刻：${new Date(SY.lastAt).toLocaleString('ja-JP')}` : '');
 }
 async function gasCall(body) {
-  const res = await fetch(SY.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow' });
+  const res = await fetch(SYNC_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow' });
   const t = await res.text();
-  let j; try { j = JSON.parse(t); } catch (e) { throw new Error('保存先から答えが読めません（許可がまだ・URL ちがい？）'); }
+  let j; try { j = JSON.parse(t); } catch (e) { throw new Error('保存先から答えが読めません'); }
   if (!j.ok) throw new Error(j.error || 'うまくいきませんでした');
   return j;
 }
@@ -612,55 +613,80 @@ function sheetTables() {
   });
   return { logs, sums };
 }
+// 中身が同じかを見る用（並び順と rev は見ない）
+function sameKey(d) {
+  const st = v => Array.isArray(v) ? v.map(st) : v && typeof v === 'object' ? Object.keys(v).sort().map(k => [k, st(v[k])]) : v;
+  const c = Object.assign({}, d, { logs: [...d.logs].sort((a, b) => a.id - b.id), del: d.del || {} });
+  delete c.rev; delete c.run;
+  return JSON.stringify(st(JSON.parse(JSON.stringify(c))));
+}
+// 端末の記録と控えの記録を合わせる（どちらかにしかない記録も残す。同じ記録は新しく直したほう。消した記録は消えたまま）
+function mergeState(mine, theirs, useTheirs) {
+  const out = JSON.parse(JSON.stringify(useTheirs ? theirs : mine));
+  const del = Object.assign({}, theirs.del);
+  Object.entries(mine.del || {}).forEach(([id, at]) => { if (!del[id] || del[id] < at) del[id] = at; });
+  const m = new Map();
+  [...theirs.logs, ...mine.logs].forEach(l => { const o = m.get(l.id); if (!o || (l.at || '') >= (o.at || '')) m.set(l.id, l); });
+  out.logs = [...m.values()].filter(l => !del[l.id] || (l.at || '') > del[l.id]).sort((a, b) => a.id - b.id);
+  out.logs.forEach(l => { delete del[l.id]; });
+  out.del = del;
+  out.reached = {};
+  [theirs.reached, mine.reached].forEach(src => Object.entries(src || {}).forEach(([k, R]) => {
+    const to = out.reached[k] = out.reached[k] || {};
+    Object.entries(R).forEach(([id, d]) => { if (!to[id] || d < to[id]) to[id] = d; });
+  }));
+  out.rev = Math.max(mine.rev || 0, theirs.rev || 0) + 1;
+  return out;
+}
+// 合わせた中身を画面に出す
+function adopt(d) {
+  S = d;
+  localStorage.setItem(KEY, JSON.stringify(S));
+  Object.keys(COURSES).forEach(rebuildCourse);
+  selCourse.value = S.course; document.getElementById('goal').value = S.goal;
+  if (!S.logs.some(l => l.id === lastAdded)) lastAdded = null;
+  fillCond(); drawCourse(); renderLogs(); renderGrass(); renderCp(); render();
+  map.setView(here(), 7);
+}
 let syncing = false, syncTimer = null;
-function syncSoon(ms) { if (!SY) return; if (!SY.url) { showCloud(); return; } clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(false), ms || 1000); showCloud(); }
+const syncBusy = () => !!KP.id || !!editId || arriveShowing;   // 入力中・到着の演出中は、画面を入れかえない
+function syncSoon(ms) { showCloud(); if (!SYNC_URL) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(false), ms || 1000); }
 async function syncNow(manual) {
-  if (!SY.url) { if (manual) alert('先に保存先の URL を入れてください（開いてつなぐ QR を読む）'); return; }
-  if (syncing) return;
-  if (navigator.onLine === false) { if (manual) alert('電波がありません。あとで自動で送ります'); return; }
+  if (!SYNC_URL) { if (manual) alert('試し用の画面なので送りません'); return; }
+  if (syncing) return;   // 終わったときに、変わっていればもう一度送る
+  if (navigator.onLine === false) { if (manual) alert('電波がありません。つながったら自動で送ります'); return; }
   syncing = true;
-  const rev = S.rev;
+  let next = 0;
   const btn = document.getElementById('bSync'); if (manual) btn.textContent = '送っています…';
   try {
-    const t = sheetTables();
-    const j = await gasCall({ action: 'save', app: APP_VERSION, logs: t.logs, sums: t.sums, state: JSON.stringify(S) });
-    SY.sentRev = rev; SY.lastAt = Date.now(); SY.lastMsg = `シートの記録 ${j.total} 件`;
-    saveSync();
-    if (manual) alert(`送りました（シートの記録 ${j.total} 件）`);
+    const got = await gasCall({ action: 'pull' });   // 先に控えを見て、合わせてから送る（空の端末で控えを消さない）
+    const theirs = got.state ? load(got.state) : null;
+    if (got.state && !JSON.parse(got.state).logs) throw new Error('控えの中身が読めません');
+    if (theirs) {
+      const useTheirs = !S.logs.length && !SY.lastAt || (!!SY.lastAt && SY.sentRev === S.rev);   // 初めての端末・この端末で何も変えていないとき
+      const m = mergeState(S, theirs, useTheirs);
+      if (sameKey(m) !== sameKey(S)) {
+        if (syncBusy()) { next = 10000; return; }
+        adopt(m);
+      }
+    }
+    const rev = S.rev;
+    if (!theirs || sameKey(S) !== sameKey(theirs)) {
+      const t = sheetTables();
+      await gasCall({ action: 'save', app: APP_VERSION, logs: t.logs, sums: t.sums, state: JSON.stringify(S) });
+    }
+    SY.sentRev = rev; SY.lastAt = Date.now(); SY.err = ''; saveSync();
+    if (S.rev !== rev) next = 1000;
+    if (manual) alert(`スプレッドシートに保存しました（記録 ${S.logs.length} 件）`);
   } catch (err) {
-    SY.lastMsg = '送れませんでした：' + err.message; saveSync();
-    if (manual) alert(SY.lastMsg);
-  } finally { syncing = false; btn.textContent = '☁ 今すぐ送る'; showCloud(); }
+    SY.err = err.message; saveSync(); next = 60000;
+    if (manual) alert('送れませんでした（あとで自動でやり直します）：' + err.message);
+  } finally { syncing = false; btn.textContent = '☁ 今すぐ保存'; if (next) syncSoon(next); else showCloud(); }
 }
-async function pullNow() {
-  if (!SY.url) { alert('先に保存先の URL を入れてください（開いてつなぐ QR を読む）'); return; }
-  try {
-    const j = await gasCall({ action: 'pull' });
-    if (!j.state) { alert('スプレッドシートにまだ記録がありません'); return; }
-    const d = JSON.parse(j.state);
-    if (!confirm(`スプレッドシートの記録（${d.logs.length} 件・${j.savedAt || ''}）をこのスマホに戻します。今のスマホの記録（${S.logs.length} 件）は入れかわります。よいですか？`)) return;
-    localStorage.setItem(KEY, JSON.stringify(d));
-    SY.sentRev = d.rev; saveSync();
-    location.reload();
-  } catch (err) { alert('戻せませんでした：' + err.message); }
-}
-// 「開いてつなぐ QR」：…/treadmill-japan/#setup=<保存先の URL> で開くと設定に入る（# より後ろはサーバーへ送られない）
-(function readSetupHash() {
-  const m = location.hash.match(/setup=([^&]+)/);
-  if (!m) return;
-  try {
-    const b = m[1].replace(/-/g, '+').replace(/_/g, '/');
-    const d = JSON.parse(decodeURIComponent(escape(atob(b))));
-    if (d.u) { SY.url = d.u; SY.sentRev = -1; saveSync(); setTimeout(() => { alert('スプレッドシートにつなぎました'); syncNow(false); }, 500); }
-  } catch (e) { alert('開いてつなぐ QR が読めませんでした'); }
-  history.replaceState(null, '', location.pathname + location.search);
-})();
-document.getElementById('syncUrl').value = SY.url || '';
-document.getElementById('syncUrl').onchange = e => { SY.url = e.target.value.trim(); SY.sentRev = -1; saveSync(); syncSoon(500); };
+if (/setup=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);   // 前の「開いてつなぐ QR」で開いたとき
 document.getElementById('bSync').onclick = () => syncNow(true);
-document.getElementById('bPull').onclick = pullNow;
 window.addEventListener('online', () => syncSoon(2000));
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && SY.url && SY.sentRev !== S.rev) syncSoon(1500); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncSoon(1500); });
 
 function renderCp() {
   const c = COURSES[S.course];
@@ -823,6 +849,10 @@ document.getElementById('fImport').onchange = e => {
       const d = JSON.parse(fr.result);
       if (!d.logs) throw 0;
       if (!confirm(`記録 ${d.logs.length} 件を読み込みます。今の記録は入れかわります。よろしいですか？`)) return;
+      const now = new Date().toISOString(), del = Object.assign({}, S.del, d.del);
+      S.logs.forEach(l => { del[l.id] = now; });
+      d.logs.forEach(l => { delete del[l.id]; l.at = now; });
+      d.del = del;
       S = d; save(); location.reload();
     } catch (err) { alert('読み込めませんでした（この アプリで書き出したファイルを選んでください）'); }
   };
@@ -857,6 +887,8 @@ renderLogs(); renderCp(); renderGrass(); render();
 if (S.logs.length || S.run) map.setView(here(), 7); else fitWhole();
 setInterval(() => { if (todayStr() !== lastDay) { lastDay = todayStr(); render(); renderGrass(); } }, 60000);   // 日付が変わったら
 let lastDay = todayStr();
+
+syncSoon(1500);   // 開いたら控えと合わせる
 
 // ===== 新しい版への入れかえ（共通部品 ウェブアプリ_自動更新） =====
 if (window.AutoUpdate && location.protocol === 'https:') {
